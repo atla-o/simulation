@@ -18,7 +18,8 @@ vec2 hemi_oct(vec3 n) {
 
 void vertex() {
 	tint = COLOR.rgb;
-	frame_uv = UV;
+	// The atlas stores the crown tip at the top of each cell. Godot samples V from the bottom.
+	frame_uv = vec2(UV.x, 1.0 - UV.y);
 	vec3 origin = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 	float sx = length(MODEL_MATRIX[0].xyz);
 	float sy = length(MODEL_MATRIX[1].xyz);
@@ -47,10 +48,13 @@ void fragment() {
 	}
 	vec3 ink = tint;
 	if (dot(ink, vec3(1.0)) < 0.05) {
-		ink = vec3(0.45, 0.55, 0.4);
+		ink = vec3(1.0);
 	}
-	float ink_l = max(dot(ink, vec3(0.25, 0.5, 0.25)), 0.08);
-	ALBEDO = tex.rgb * clamp(ink / ink_l, vec3(0.35), vec3(1.15));
+	// Keep the baked whorl steps. The photo tint only leans the leaves,
+	// so the far crown stays the same shape and warmth as the near mesh.
+	float crown = smoothstep(0.08, 0.34, frame_uv.y);
+	vec3 leaves = tex.rgb * mix(vec3(1.0), ink, 0.42);
+	ALBEDO = mix(tex.rgb, leaves, crown);
 	ALPHA = tex.a;
 	ALPHA_SCISSOR_THRESHOLD = 0.35;
 }

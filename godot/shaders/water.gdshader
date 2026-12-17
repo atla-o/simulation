@@ -11,7 +11,7 @@ uniform float use_ssr = 0.0;
 uniform vec3 sun_dir = vec3(0.45, 0.42, 0.78);
 uniform sampler2D shore_field : filter_linear, repeat_disable;
 uniform float has_shore = 0.0;
-uniform float shore_scale = 96.0;
+uniform float shore_scale = 64.0;
 
 varying vec3 world_pos;
 
@@ -100,8 +100,8 @@ void fragment() {
 	vec3 shallow = vec3(0.30, 0.42, 0.34);
 	vec3 mid = vec3(0.10, 0.24, 0.26);
 	vec3 deep = vec3(0.02, 0.05, 0.09);
-	float depth_k = smoothstep(0.2, 8.0, shown);
-	float far_k = smoothstep(6.0, 42.0, max(shown, shore_m * 0.65));
+	float depth_k = smoothstep(0.05, 3.5, shown);
+	float far_k = smoothstep(2.5, 18.0, max(shown, shore_m * 0.9));
 	vec3 water = mix(mix(shallow, mid, depth_k), deep, far_k);
 
 	vec3 view_w = normalize(CAMERA_POSITION_WORLD - world_pos);
@@ -115,7 +115,7 @@ void fragment() {
 		color = mix(color, mirror, fres * 0.28);
 	}
 
-	float foam = (1.0 - smoothstep(0.4, 28.0, shore_m)) * (1.0 - smoothstep(0.05, 1.4, sheet));
+	float foam = (1.0 - smoothstep(0.05, 5.5, shore_m)) * (1.0 - smoothstep(0.02, 0.8, sheet));
 	float lip = smoothstep(0.0, 0.25, depth) * (1.0 - smoothstep(0.25, 1.6, depth));
 	float broken = step(0.42, hash21(floor(world_pos.xz * 0.35)));
 	color = mix(color, vec3(0.55, 0.62, 0.6), foam * 0.35 * broken);

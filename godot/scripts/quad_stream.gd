@@ -12,9 +12,8 @@ const Tiles = preload("res://scripts/tile_stream.gd")
 const _Mvt = preload("res://scripts/mvt.gd")
 const _Shader = preload("res://shaders/stream_ground.gdshader")
 
-const GRID := 33
 const MIN_Z := 5
-const MAX_Z := 14
+const MAX_Z := 15
 const OSM_URL := "https://tiles.openfreemap.org/planet/latest/%d/%d/%d.pbf"
 
 var anchor_failed := false
@@ -54,6 +53,7 @@ class StreamTile extends RefCounted:
 	var min_z := 0.0
 	var max_z := 0.0
 	var heights := PackedFloat32Array()
+	var samples := 33
 	var tex: ImageTexture
 	var img_failed := false
 	var elev_failed := false
@@ -79,6 +79,8 @@ func start(lat: float, lon: float, cap: int) -> void:
 	shutdown()
 	detail_cap = clampi(cap, 11, MAX_Z)
 	origin_merc = _merc(lat, lon)
+	# Coarse through zoom 11 is enough for a teleport to land. Finer tiles
+	# keep downloading after that, so the pin does not wait on them.
 	var top := mini(detail_cap, 11)
 	for z in range(MIN_Z, top + 1):
 		var t: Vector2i = Tiles.tile_of(lat, lon, z)
@@ -86,6 +88,8 @@ func start(lat: float, lon: float, cap: int) -> void:
 	var oz := mini(12, detail_cap)
 	var ot: Vector2i = Tiles.tile_of(lat, lon, oz)
 	_ensure_osm(oz, ot.x, ot.y)
+	var bt: Vector2i = Tiles.tile_of(lat, lon, 14)
+	_ensure_osm(14, bt.x, bt.y)
 	print("stream start ", snappedf(lat, 0.001), " ", snappedf(lon, 0.001), " cap ", detail_cap)
 
 
@@ -379,7 +383,8 @@ func _apply(job: Dictionary) -> void:
 			tile.elev_failed = true
 			_consider_failure()
 			return
-		tile.heights = _decode_elev(img)
+		tile.samples = _posts(tile.z)
+		tile.heights = _decode_elev(img, tile.samples)
 		tile.elev_failed = false
 	else:
 		tile.img_pending = false
@@ -518,7 +523,10 @@ func _select(focus: Vector3, cam: Vector3, fov: float, view_h: float) -> void:
 		var horiz := _horiz(tile, focus)
 		var cap := _cap(horiz)
 		var sse := _sse(tile, cam, pixels)
-		var split := tile.z < cap and tile.z < MAX_Z and sse > 6.0
+		# High-latitude ice is a flat photograph. Split sooner so the relief
+		# in the elevation tile is actually on the mesh.
+		var sse_limit := 3.2 if here.x > 66.0 else 6.0
+		var split := tile.z < cap and tile.z < MAX_Z and sse > sse_limit
 		if split:
 			_request_children(tile)
 			if _children_meshed(tile) and tile.blend >= 0.98:
@@ -556,9 +564,18 @@ func _animate(dt: float) -> void:
 			tile.blend = move_toward(tile.blend, 0.0, dt / 0.4)
 		tile.fade = move_toward(tile.fade, target, dt / 0.3)
 		if tile.mat:
-			tile.mat.set_shader_parameter("fade", clampf(tile.fade, 0.0, 1.0))
+			var shown := clampf(tile.fade, 0.0, 1.0)
+			if float(tile.mat.get_shader_parameter("dither")) < 0.5:
+				shown = 1.0
+			tile.mat.set_shader_parameter("fade", shown)
 		if tile.node:
-			tile.node.visible = tile.fade > 0.03
+			var show := tile.fade > 0.03
+			if tile.mat and float(tile.mat.get_shader_parameter("dither")) < 0.5:
+				if tile.mode == "split":
+					show = tile.blend < 0.35
+				elif tile.mode == "in":
+					show = tile.fade > 0.35
+			tile.node.visible = show
 
 
 func _request_children(tile: StreamTile) -> void:
@@ -628,50 +645,46 @@ func _mesh(tile: StreamTile) -> void:
 	var span_x := tile.max_x - tile.min_x
 	var span_z := tile.max_z - tile.min_z
 	var drop := maxf(span_x * 0.012, 24.0)
-	for j in GRID - 1:
-		for i in GRID - 1:
+	var edge := maxi(tile.samples - 1, 1)
+	var edge_f := float(edge)
+	for j in edge:
+		for i in edge:
 			var a := _local(tile, i, j)
 			var b := _local(tile, i + 1, j)
 			var c := _local(tile, i, j + 1)
 			var d := _local(tile, i + 1, j + 1)
-			_tri(st, a, c, b, Vector2(float(i) / 32.0, float(j) / 32.0), Vector2(float(i) / 32.0, float(j + 1) / 32.0), Vector2(float(i + 1) / 32.0, float(j) / 32.0))
-			_tri(st, b, c, d, Vector2(float(i + 1) / 32.0, float(j) / 32.0), Vector2(float(i) / 32.0, float(j + 1) / 32.0), Vector2(float(i + 1) / 32.0, float(j + 1) / 32.0))
-	for i in GRID - 1:
+			_tri(st, a, c, b, Vector2(float(i) / edge_f, float(j) / edge_f), Vector2(float(i) / edge_f, float(j + 1) / edge_f), Vector2(float(i + 1) / edge_f, float(j) / edge_f))
+			_tri(st, b, c, d, Vector2(float(i + 1) / edge_f, float(j) / edge_f), Vector2(float(i) / edge_f, float(j + 1) / edge_f), Vector2(float(i + 1) / edge_f, float(j + 1) / edge_f))
+	for i in edge:
 		var a0 := _local(tile, i, 0)
 		var b0 := _local(tile, i + 1, 0)
-		_skirt(st, a0, b0, drop, float(i) / 32.0, 0.0)
-		var a1 := _local(tile, i, GRID - 1)
-		var b1 := _local(tile, i + 1, GRID - 1)
-		_skirt(st, b1, a1, drop, float(i) / 32.0, 1.0)
-	for j in GRID - 1:
+		_skirt(st, a0, b0, drop, float(i) / edge_f, 0.0)
+		var a1 := _local(tile, i, edge)
+		var b1 := _local(tile, i + 1, edge)
+		_skirt(st, b1, a1, drop, float(i) / edge_f, 1.0)
+	for j in edge:
 		var a2 := _local(tile, 0, j)
 		var b2 := _local(tile, 0, j + 1)
-		_skirt(st, b2, a2, drop, 0.0, float(j) / 32.0)
-		var a3 := _local(tile, GRID - 1, j)
-		var b3 := _local(tile, GRID - 1, j + 1)
-		_skirt(st, a3, b3, drop, 1.0, float(j) / 32.0)
+		_skirt(st, b2, a2, drop, 0.0, float(j) / edge_f)
+		var a3 := _local(tile, edge, j)
+		var b3 := _local(tile, edge, j + 1)
+		_skirt(st, a3, b3, drop, 1.0, float(j) / edge_f)
 	st.generate_normals()
 	var mesh := st.commit()
 	var mat: ShaderMaterial = null
-	# The dither shader is for Forward+. The compatibility renderer (web, and
-	# this VM's screenshots) draws a plain albedo so the tile cannot vanish.
-	if RenderingServer.get_current_rendering_method() == "forward_plus":
-		mat = ShaderMaterial.new()
-		mat.shader = _Shader
-		mat.set_shader_parameter("fade", 1.0)
-		if tile.tex:
-			mat.set_shader_parameter("imagery", tile.tex)
-			mat.set_shader_parameter("has_photo", 1.0)
-		else:
-			mat.set_shader_parameter("has_photo", 0.0)
-		mesh.surface_set_material(0, mat)
+	# The web export uses this same shader. Dither stays on Forward+ only;
+	# compatibility shows the imagery in full so a tile cannot vanish.
+	var forward := RenderingServer.get_current_rendering_method() == "forward_plus"
+	mat = ShaderMaterial.new()
+	mat.shader = _Shader
+	mat.set_shader_parameter("fade", 1.0)
+	mat.set_shader_parameter("dither", 1.0 if forward else 0.0)
+	if tile.tex:
+		mat.set_shader_parameter("imagery", tile.tex)
+		mat.set_shader_parameter("has_photo", 1.0)
 	else:
-		var plain := StandardMaterial3D.new()
-		plain.albedo_color = Color(0.42, 0.4, 0.34)
-		plain.albedo_texture = tile.tex
-		plain.roughness = 0.92
-		plain.cull_mode = BaseMaterial3D.CULL_DISABLED
-		mesh.surface_set_material(0, plain)
+		mat.set_shader_parameter("has_photo", 0.0)
+	mesh.surface_set_material(0, mat)
 	var node := MeshInstance3D.new()
 	node.mesh = mesh
 	node.position = Vector3(tile.min_x, 0.0, tile.min_z)
@@ -684,9 +697,10 @@ func _mesh(tile: StreamTile) -> void:
 
 
 func _local(tile: StreamTile, i: int, j: int) -> Vector3:
-	var u := float(i) / 32.0
-	var v := float(j) / 32.0
-	var h: float = tile.heights[j * GRID + i]
+	var edge := float(maxi(tile.samples - 1, 1))
+	var u := float(i) / edge
+	var v := float(j) / edge
+	var h: float = tile.heights[j * tile.samples + i]
 	return Vector3(u * (tile.max_x - tile.min_x), h, v * (tile.max_z - tile.min_z))
 
 
@@ -761,6 +775,14 @@ func _sync_osm(focus: Vector3) -> void:
 	for dir in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 		_ensure_osm(oz, center.x + dir.x, center.y + dir.y)
 	var zoom_here := finest_zoom(focus.x, focus.z)
+	# Building footprints show up at zoom 14. Pull the tile under the camera
+	# once the ground is already in, so teleport is not waiting on them.
+	if zoom_here >= 11:
+		# A town, not only the camera tile and its four neighbours.
+		var bt: Vector2i = Tiles.tile_of(here.x, here.y, 14)
+		for dy in range(-2, 3):
+			for dx in range(-2, 3):
+				_ensure_osm(14, bt.x + dx, bt.y + dy)
 	if zoom_here < 9:
 		return
 	for key in _osm.keys():
@@ -863,8 +885,9 @@ func _build_osm(key: String, zoom_here: int) -> void:
 		for ring in feat_w["rings"]:
 			if _water(host, ring, str(feat_w.get("class", "")), bounds):
 				waters += 1
+	var building_cap := 360 if z >= 14 else 48
 	for item in parsed["buildings"]:
-		if buildings >= 40:
+		if buildings >= building_cap:
 			break
 		var feat_b: Dictionary = item
 		for ring in feat_b["rings"]:
@@ -932,7 +955,7 @@ func _road(host: Node3D, ring: PackedVector2Array, width: float, bounds: Diction
 
 
 func _water(host: Node3D, ring: PackedVector2Array, kind: String, bounds: Dictionary) -> bool:
-	if ring.size() < 3 or ring.size() > 700:
+	if ring.size() < 3 or ring.size() > 1500:
 		return false
 	var idx := Geometry2D.triangulate_polygon(ring)
 	if idx.size() < 3:
@@ -951,11 +974,25 @@ func _water(host: Node3D, ring: PackedVector2Array, kind: String, bounds: Dictio
 		t += 3
 		var mid := (a + b + c) / 3.0
 		var mid_h := height_at(mid.x, mid.y)
-		if mid_h < -12000.0 or mid_h > surface + 2.4:
+		# A lake ring sits on the bank, so its center sample is often the shore
+		# rather than open water. Keep the triangle unless it is clearly upland.
+		if mid_h < -12000.0 or mid_h > surface + 8.0:
 			continue
 		for p in [a, b, c]:
 			st.add_vertex(Vector3(p.x - ox, surface, p.y - oz))
 		wrote = true
+	if not wrote:
+		# The center sat on the bank and every triangle was rejected. Draw the
+		# polygon at the low shore anyway so the lake is not missing.
+		t = 0
+		while t + 2 < idx.size():
+			var a2: Vector2 = ring[idx[t]]
+			var b2: Vector2 = ring[idx[t + 1]]
+			var c2: Vector2 = ring[idx[t + 2]]
+			t += 3
+			for p2 in [a2, b2, c2]:
+				st.add_vertex(Vector3(p2.x - ox, surface, p2.y - oz))
+			wrote = true
 	if not wrote:
 		return false
 	st.generate_normals()
@@ -981,7 +1018,7 @@ func _block(host: Node3D, ring: PackedVector2Array, bounds: Dictionary, floors: 
 		max_z = maxf(max_z, p.y)
 	var w := max_x - min_x
 	var d := max_z - min_z
-	if w < 2.0 or d < 2.0 or w > 400.0 or d > 400.0:
+	if w < 2.0 or d < 2.0 or w > 1200.0 or d > 1200.0:
 		return false
 	var cx := (min_x + max_x) * 0.5
 	var cz := (min_z + max_z) * 0.5
@@ -1050,17 +1087,28 @@ func _water_surface(ring: PackedVector2Array, kind: String) -> float:
 	if kind == "ocean" or kind == "sea":
 		return 0.2
 	var samples: Array[float] = []
-	var step := maxi(int(ring.size() / 12), 1)
+	var step := maxi(int(ring.size() / 16), 1)
 	var i := 0
+	var fx := 0.0
+	var fz := 0.0
+	for q in ring:
+		fx += q.x
+		fz += q.y
 	while i < ring.size():
 		var h := height_at(ring[i].x, ring[i].y)
 		if h > -12000.0:
 			samples.append(h)
 		i += step
+	if ring.size() > 0:
+		var hc := height_at(fx / float(ring.size()), fz / float(ring.size()))
+		if hc > -12000.0:
+			samples.append(hc)
 	if samples.is_empty():
 		return 0.2
 	samples.sort()
-	return samples[int(float(samples.size()) * 0.25)] + 0.15
+	# Low shore, not the high bank. A center sample that sits on the bank
+	# stays in the list but does not lift the whole surface.
+	return samples[mini(int(float(samples.size()) * 0.1), samples.size() - 1)] + 0.08
 
 
 func _road_width(kind: String) -> float:
@@ -1102,37 +1150,47 @@ func _measure(tile: StreamTile) -> void:
 	tile.max_z = float(bounds["max_z"])
 
 
-func _decode_elev(img: Image) -> PackedFloat32Array:
+func _posts(z: int) -> int:
+	# Zoom 14 samples the terrarium tile densely. Zoom 12 stays on a 65-post grid.
+	if z >= 14:
+		return 129
+	return 65 if z >= 12 else 33
+
+
+func _decode_elev(img: Image, posts: int) -> PackedFloat32Array:
 	var out := PackedFloat32Array()
-	out.resize(GRID * GRID)
+	out.resize(posts * posts)
 	var w := img.get_width()
 	var h := img.get_height()
 	if w < 2 or h < 2:
 		return PackedFloat32Array()
-	for j in GRID:
-		var v := float(j) / 32.0
+	var edge := float(posts - 1)
+	for j in posts:
+		var v := float(j) / edge
 		var row := clampi(int(round((1.0 - v) * float(h - 1))), 0, h - 1)
-		for i in GRID:
-			var u := float(i) / 32.0
+		for i in posts:
+			var u := float(i) / edge
 			var col := clampi(int(round(u * float(w - 1))), 0, w - 1)
 			var px := img.get_pixel(col, row)
-			out[j * GRID + i] = (px.r * 255.0 * 256.0 + px.g * 255.0 + px.b * 255.0 / 256.0) - 32768.0
+			out[j * posts + i] = (px.r * 255.0 * 256.0 + px.g * 255.0 + px.b * 255.0 / 256.0) - 32768.0
 	return out
 
 
 func _bilinear(tile: StreamTile, x: float, z: float) -> float:
-	var u := clampf((x - tile.min_x) / maxf(tile.max_x - tile.min_x, 0.001) * 32.0, 0.0, 32.0)
-	var v := clampf((z - tile.min_z) / maxf(tile.max_z - tile.min_z, 0.001) * 32.0, 0.0, 32.0)
+	var edge := float(maxi(tile.samples - 1, 1))
+	var u := clampf((x - tile.min_x) / maxf(tile.max_x - tile.min_x, 0.001) * edge, 0.0, edge)
+	var v := clampf((z - tile.min_z) / maxf(tile.max_z - tile.min_z, 0.001) * edge, 0.0, edge)
 	var c0 := int(floor(u))
 	var r0 := int(floor(v))
-	var c1 := mini(c0 + 1, 32)
-	var r1 := mini(r0 + 1, 32)
+	var last := tile.samples - 1
+	var c1 := mini(c0 + 1, last)
+	var r1 := mini(r0 + 1, last)
 	var tx := u - float(c0)
 	var tz := v - float(r0)
-	var h00: float = tile.heights[r0 * GRID + c0]
-	var h10: float = tile.heights[r0 * GRID + c1]
-	var h01: float = tile.heights[r1 * GRID + c0]
-	var h11: float = tile.heights[r1 * GRID + c1]
+	var h00: float = tile.heights[r0 * tile.samples + c0]
+	var h10: float = tile.heights[r0 * tile.samples + c1]
+	var h01: float = tile.heights[r1 * tile.samples + c0]
+	var h11: float = tile.heights[r1 * tile.samples + c1]
 	return lerpf(lerpf(h00, h10, tx), lerpf(h01, h11, tx), tz)
 
 
@@ -1152,7 +1210,7 @@ func _sse(tile: StreamTile, cam: Vector3, pixels: float) -> float:
 	var dist := Vector2(cam.x - x, cam.z - z).length()
 	dist = maxf(dist, absf(cam.y) * 0.35)
 	dist = maxf(dist, 50.0)
-	var err := maxf(tile.max_x - tile.min_x, 1.0) / 32.0
+	var err := maxf(tile.max_x - tile.min_x, 1.0) / float(maxi(tile.samples - 1, 1))
 	return err / dist * pixels
 
 
@@ -1162,14 +1220,16 @@ func _cap(horiz: float) -> int:
 		want = 6
 	if horiz < 20000.0:
 		want = 8
-	if horiz < 12000.0:
+	if horiz < 14000.0:
 		want = 11
-	if horiz < 4500.0:
+	if horiz < 7000.0:
 		want = 12
-	if horiz < 1800.0:
+	if horiz < 2800.0:
 		want = 13
-	if horiz < 600.0:
+	if horiz < 1200.0:
 		want = 14
+	if horiz < 700.0:
+		want = 15
 	return clampi(mini(want, detail_cap), MIN_Z, MAX_Z)
 
 

@@ -45,7 +45,7 @@ var site_id := ""
 var view_origin := Vector2.ZERO
 var imagery_zoom := 8
 var stream_radius := 1
-var detail_cap := 13
+var detail_cap := 15
 var streaming := false
 var quad: QuadStream
 const WINDOW := 97
@@ -793,13 +793,17 @@ func _attach_shore(wmat: ShaderMaterial) -> void:
 		wmat.set_shader_parameter("has_shore", 0.0)
 		return
 	var started := Time.get_ticks_msec()
-	var span := float(field.cols - 1) * field.spacing
-	var shore_img: Image = _Shore.build(field.heights, field.cols, field.rows, float(spec["water"]), span, 128, 96.0)
+	var shore_img := Image.new()
+	var packed := FileAccess.get_file_as_bytes("res://data/ile_shore.png")
+	var loaded := packed.size() > 32 and shore_img.load_png_from_buffer(packed) == OK and shore_img.get_width() >= 512
+	if not loaded:
+		var span := float(field.cols - 1) * field.spacing
+		shore_img = _Shore.build(field.heights, field.cols, field.rows, float(spec["water"]), span, 768, 64.0)
 	var shore_tex := ImageTexture.create_from_image(shore_img)
 	wmat.set_shader_parameter("shore_field", shore_tex)
-	wmat.set_shader_parameter("shore_scale", 96.0)
+	wmat.set_shader_parameter("shore_scale", 64.0)
 	wmat.set_shader_parameter("has_shore", 1.0)
-	print("shore field ", Time.get_ticks_msec() - started, " ms")
+	print("shore field ", shore_img.get_width(), " ", Time.get_ticks_msec() - started, " ms")
 
 
 func _build_apron() -> void:

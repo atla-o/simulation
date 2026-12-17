@@ -12,11 +12,10 @@ from pathlib import Path
 
 COLS = 8
 ROWS = 4
-CELL = 32
+CELL = 128
 WIDTH = COLS * CELL
 HEIGHT = ROWS * CELL
-# Quad in the engine is x in [-1.7, 1.7], y in [0, 7.6].
-X0, X1 = -1.7, 1.7
+# Card height matches foliage.gd. Each species uses its own card half-width.
 Y0, Y1 = 0.0, 7.6
 
 
@@ -54,6 +53,14 @@ def oct_decode(u, v):
     return normalize((x, y, z))
 
 
+def rgb_of(color):
+    return tuple(int(round(channel * 255.0)) for channel in color)
+
+
+def lerp_color(a, b, t):
+    return tuple(int(round(a[i] + (b[i] - a[i]) * t)) for i in range(3))
+
+
 def add_cone(tris, y0, y1, r0, r1, color, sides=8):
     for i in range(sides):
         a0 = math.tau * i / sides
@@ -67,40 +74,36 @@ def add_cone(tris, y0, y1, r0, r1, color, sides=8):
 
 
 def spruce():
+    # Same whorls as Foliage._spruce_mesh.
     tris = []
-    bark = (92, 58, 32)
-    add_cone(tris, 0.0, 1.2, 0.12, 0.05, bark, 6)
+    add_cone(tris, 0.0, 1.5, 0.12, 0.05, rgb_of((0.24, 0.15, 0.08)), 7)
+    dark = rgb_of((0.07, 0.20, 0.09))
+    light = rgb_of((0.14, 0.28, 0.12))
     for i in range(8):
         t = i / 7.0
         y0 = 0.7 + t * 6.2
         rad = 1.15 * (1.0 - t) + 0.08 * t
-        green = (
-            int(28 + 40 * t),
-            int(70 + 50 * t),
-            int(32 + 18 * t),
-        )
-        add_cone(tris, y0, y0 + (1.35 * (1.0 - t) + 0.7 * t), rad, rad * 0.12, green, 8)
-    return tris
+        height = 1.35 * (1.0 - t) + 0.7 * t
+        add_cone(tris, y0, y0 + height, rad, rad * 0.12, lerp_color(dark, light, t), 8)
+    return tris, 1.7
 
 
 def fir():
+    # Same whorls as Foliage._fir_mesh. The card is wider than the spruce card.
     tris = []
-    bark = (102, 64, 36)
-    add_cone(tris, 0.0, 1.1, 0.16, 0.07, bark, 6)
+    add_cone(tris, 0.0, 1.3, 0.16, 0.07, rgb_of((0.28, 0.17, 0.09)), 7)
+    dark = rgb_of((0.06, 0.16, 0.07))
+    light = rgb_of((0.12, 0.24, 0.10))
     for i in range(6):
         t = i / 5.0
         y0 = 0.6 + t * 5.4
         rad = 1.55 * (1.0 - t) + 0.16 * t
-        green = (
-            int(24 + 30 * t),
-            int(58 + 40 * t),
-            int(28 + 16 * t),
-        )
-        add_cone(tris, y0, y0 + (1.7 * (1.0 - t) + 0.9 * t), rad, rad * 0.2, green, 8)
-    return tris
+        height = 1.7 * (1.0 - t) + 0.9 * t
+        add_cone(tris, y0, y0 + height, rad, rad * 0.2, lerp_color(dark, light, t), 8)
+    return tris, 2.05
 
 
-def raster(tris, direction):
+def raster(tris, direction, half_w):
     forward = (-direction[0], -direction[1], -direction[2])
     up_ref = (0.0, 1.0, 0.0) if abs(direction[1]) < 0.92 else (0.0, 0.0, 1.0)
     right = normalize(cross(forward, up_ref))
@@ -114,7 +117,7 @@ def raster(tris, direction):
         x = dot(rel, right)
         y = dot(rel, up)
         z = dot(rel, forward)
-        px = (x - X0) / (X1 - X0) * (CELL - 1)
+        px = (x + half_w) / (half_w * 2.0) * (CELL - 1)
         py = (y - Y0) / (Y1 - Y0) * (CELL - 1)
         return px, py, z
 
@@ -161,13 +164,13 @@ def write_png(path, rgba):
     path.write_bytes(png)
 
 
-def bake(tris, path):
+def bake(tris, half_w, path):
     atlas = bytearray(WIDTH * HEIGHT * 4)
     for iy in range(ROWS):
         for ix in range(COLS):
             u = (ix + 0.5) / COLS
             v = (iy + 0.5) / ROWS
-            cell = raster(tris, oct_decode(u, v))
+            cell = raster(tris, oct_decode(u, v), half_w)
             for y in range(CELL):
                 dy = iy * CELL + y
                 src = y * CELL * 4
@@ -179,8 +182,10 @@ def bake(tris, path):
 
 def main():
     root = Path(__file__).resolve().parents[2] / "godot" / "assets" / "textures"
-    bake(spruce(), root / "spruce_octa.png")
-    bake(fir(), root / "fir_octa.png")
+    spruce_tris, spruce_w = spruce()
+    fir_tris, fir_w = fir()
+    bake(spruce_tris, spruce_w, root / "spruce_octa.png")
+    bake(fir_tris, fir_w, root / "fir_octa.png")
 
 
 if __name__ == "__main__":
