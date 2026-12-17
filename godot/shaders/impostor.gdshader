@@ -18,7 +18,8 @@ vec2 hemi_oct(vec3 n) {
 
 void vertex() {
 	tint = COLOR.rgb;
-	frame_uv = UV;
+	// The atlas stores the crown tip at the top of each cell. Godot samples V from the bottom.
+	frame_uv = vec2(UV.x, 1.0 - UV.y);
 	vec3 origin = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 	float sx = length(MODEL_MATRIX[0].xyz);
 	float sy = length(MODEL_MATRIX[1].xyz);
@@ -47,10 +48,14 @@ void fragment() {
 	}
 	vec3 ink = tint;
 	if (dot(ink, vec3(1.0)) < 0.05) {
-		ink = vec3(0.45, 0.55, 0.4);
+		ink = vec3(0.12, 0.22, 0.1);
 	}
-	float ink_l = max(dot(ink, vec3(0.25, 0.5, 0.25)), 0.08);
-	ALBEDO = tex.rgb * clamp(ink / ink_l, vec3(0.35), vec3(1.15));
+	// Same idea as the near crown: dark bark low, the photo tint on the leaves,
+	// held down so the far stand is not lighter than the meshes.
+	float shade = clamp(dot(tex.rgb, vec3(0.2, 0.7, 0.1)) * 3.2, 0.28, 1.0);
+	float crown = smoothstep(0.05, 0.22, frame_uv.y);
+	vec3 bark = vec3(0.2, 0.13, 0.07);
+	ALBEDO = mix(bark, ink * shade, crown);
 	ALPHA = tex.a;
 	ALPHA_SCISSOR_THRESHOLD = 0.35;
 }

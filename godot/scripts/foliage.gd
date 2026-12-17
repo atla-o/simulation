@@ -18,6 +18,7 @@ var spruce_octa: ArrayMesh
 var fir_octa: ArrayMesh
 var terrain_ref: TerrainWorld
 var saplings: Array = []
+var stand: Array = []
 var felled_logs: Array[RigidBody3D] = []
 
 func _ready() -> void:
@@ -39,6 +40,7 @@ func _ready() -> void:
 func rebuild(terrain: TerrainWorld, albedo: Texture2D) -> void:
 	terrain_ref = terrain
 	saplings.clear()
+	stand.clear()
 	for child in get_children():
 		child.queue_free()
 	if str(terrain.spec.get("id")) == "rene-levasseur" and spruce_near != null:
@@ -299,8 +301,8 @@ func _place_boreal(terrain: TerrainWorld, cover: Image) -> void:
 	far_spruce_c.append_array(far_s_c)
 	far_fir_c.append_array(mid_f_c)
 	far_fir_c.append_array(far_f_c)
-	_spawn(spruce_mesh, near_s, true, 0.0, 130.0, near_s_c)
-	_spawn(fir_mesh, near_f, true, 0.0, 130.0, near_f_c)
+	_register_stand(_spawn(spruce_mesh, near_s, true, 0.0, 130.0, near_s_c))
+	_register_stand(_spawn(fir_mesh, near_f, true, 0.0, 130.0, near_f_c))
 	_spawn(birch_card, birch_near, true, 0.0, 140.0)
 	_spawn(spruce_octa, far_spruce, false, 80.0, 1600.0, far_spruce_c)
 	_spawn(fir_octa, far_fir, false, 80.0, 1600.0, far_fir_c)
@@ -470,9 +472,9 @@ func _collect(node: Node, found: Array) -> void:
 		_collect(child, found)
 
 
-func _spawn(mesh: Mesh, items: Array[Transform3D], shadows: bool, begin: float, end: float, tints: Array[Color] = []) -> void:
+func _spawn(mesh: Mesh, items: Array[Transform3D], shadows: bool, begin: float, end: float, tints: Array[Color] = []) -> MultiMeshInstance3D:
 	if mesh == null or items.is_empty():
-		return
+		return null
 	var multi := MultiMesh.new()
 	multi.transform_format = MultiMesh.TRANSFORM_3D
 	multi.use_colors = tints.size() == items.size()
@@ -490,6 +492,7 @@ func _spawn(mesh: Mesh, items: Array[Transform3D], shadows: bool, begin: float, 
 		node.visibility_range_end = end
 		node.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	add_child(node)
+	return node
 
 
 func _birch_mesh() -> ArrayMesh:
@@ -682,6 +685,7 @@ func _hash(x: int, y: int) -> float:
 
 func clear() -> void:
 	saplings.clear()
+	stand.clear()
 	for child in get_children():
 		child.queue_free()
 
@@ -776,16 +780,46 @@ func plant_sapling(x: float, y: float, z: float, diameter: float) -> Dictionary:
 
 
 func try_saw(at: Vector3, reach: float) -> void:
-	for rec in saplings:
+	# Planted stems first, so the scripted sapling test still takes its own tree.
+	if _saw_one(saplings, at, reach, 0.0762):
+		return
+	# Real stems in the near stand. The small saw stops at about 10 inches.
+	_saw_one(stand, at, reach, 0.26)
+
+
+func _saw_one(rows: Array, at: Vector3, reach: float, limit: float) -> bool:
+	for rec in rows:
 		if not bool(rec.get("alive", false)):
 			continue
-		if float(rec.get("diameter", 1.0)) >= 0.0762:
+		if float(rec.get("diameter", 1.0)) > limit:
 			continue
 		var flat := Vector2(at.x, at.z).distance_to(Vector2(float(rec["x"]), float(rec["z"])))
 		if flat > reach:
 			continue
 		fell(rec)
+		return true
+	return false
+
+
+func _register_stand(node: MultiMeshInstance3D) -> void:
+	if node == null or node.multimesh == null:
 		return
+	var multi := node.multimesh
+	for i in multi.instance_count:
+		var xf := multi.get_instance_transform(i)
+		var sy := xf.basis.get_scale().y
+		var rec := {
+			"x": xf.origin.x,
+			"y": xf.origin.y,
+			"z": xf.origin.z,
+			"diameter": clampf(0.1 * sy, 0.08, 0.3),
+			"alive": true,
+			"node": null,
+			"multi": multi,
+			"index": i,
+			"stand": true,
+		}
+		stand.append(rec)
 
 
 func fell(rec: Dictionary) -> RigidBody3D:
@@ -794,8 +828,17 @@ func fell(rec: Dictionary) -> RigidBody3D:
 	if node != null and is_instance_valid(node):
 		node.queue_free()
 		rec["node"] = null
+	var multi: MultiMesh = rec.get("multi")
+	if multi != null:
+		var idx := int(rec.get("index", 0))
+		if idx >= 0 and idx < multi.instance_count:
+			multi.set_instance_transform(idx, Transform3D(Basis(), Vector3(0.0, -400.0, 0.0)))
+		_drop_trunk(float(rec["x"]), float(rec["z"]))
+	var length := 2.4
+	if bool(rec.get("stand", false)):
+		length = clampf(float(rec["diameter"]) * 24.0, 3.6, 9.0)
 	var body := RigidBody3D.new()
-	body.mass = 28.0
+	body.mass = 28.0 if length < 3.0 else clampf(length * 18.0, 40.0, 160.0)
 	body.collision_layer = 4
 	body.collision_mask = 1
 	body.linear_damp = 0.4
@@ -803,7 +846,7 @@ func fell(rec: Dictionary) -> RigidBody3D:
 	var shape := CollisionShape3D.new()
 	var cyl := CylinderShape3D.new()
 	cyl.radius = maxf(float(rec["diameter"]) * 0.5, 0.025)
-	cyl.height = 2.4
+	cyl.height = length
 	shape.shape = cyl
 	shape.rotation.z = PI * 0.5
 	body.add_child(shape)
@@ -811,7 +854,7 @@ func fell(rec: Dictionary) -> RigidBody3D:
 	var mesh := CylinderMesh.new()
 	mesh.top_radius = cyl.radius
 	mesh.bottom_radius = cyl.radius
-	mesh.height = 2.4
+	mesh.height = length
 	mi.mesh = mesh
 	mi.rotation.z = PI * 0.5
 	var mat := StandardMaterial3D.new()
@@ -827,3 +870,12 @@ func fell(rec: Dictionary) -> RigidBody3D:
 		add_child(body)
 	felled_logs.append(body)
 	return body
+
+
+func _drop_trunk(x: float, z: float) -> void:
+	for child in get_children():
+		if child is StaticBody3D:
+			var body := child as StaticBody3D
+			if Vector2(body.position.x, body.position.z).distance_to(Vector2(x, z)) < 1.4:
+				body.queue_free()
+				return

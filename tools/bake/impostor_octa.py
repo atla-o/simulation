@@ -12,7 +12,7 @@ from pathlib import Path
 
 COLS = 8
 ROWS = 4
-CELL = 32
+CELL = 64
 WIDTH = COLS * CELL
 HEIGHT = ROWS * CELL
 # Quad in the engine is x in [-1.7, 1.7], y in [0, 7.6].
@@ -75,9 +75,9 @@ def spruce():
         y0 = 0.7 + t * 6.2
         rad = 1.15 * (1.0 - t) + 0.08 * t
         green = (
-            int(28 + 40 * t),
-            int(70 + 50 * t),
-            int(32 + 18 * t),
+            int(16 + 18 * t),
+            int(36 + 22 * t),
+            int(18 + 10 * t),
         )
         add_cone(tris, y0, y0 + (1.35 * (1.0 - t) + 0.7 * t), rad, rad * 0.12, green, 8)
     return tris
@@ -92,9 +92,9 @@ def fir():
         y0 = 0.6 + t * 5.4
         rad = 1.55 * (1.0 - t) + 0.16 * t
         green = (
-            int(24 + 30 * t),
-            int(58 + 40 * t),
-            int(28 + 16 * t),
+            int(14 + 16 * t),
+            int(32 + 20 * t),
+            int(16 + 8 * t),
         )
         add_cone(tris, y0, y0 + (1.7 * (1.0 - t) + 0.9 * t), rad, rad * 0.2, green, 8)
     return tris

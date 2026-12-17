@@ -538,7 +538,7 @@ func _ui() -> void:
 		b.size_flags_horizontal = Control.SIZE_SHRINK_END
 		b.pressed.connect(_activate.bind(entry[1]))
 		top.add_child(b)
-	var detail := _menu_button("Detail 13")
+	var detail := _menu_button("Detail 14")
 	detail.custom_minimum_size = Vector2(96, 30)
 	detail.size_flags_horizontal = Control.SIZE_SHRINK_END
 	detail.pressed.connect(func() -> void:
@@ -1563,6 +1563,16 @@ func _run_yard_test() -> void:
 	var parent_ok: bool = log.get_parent() == yard.trailer or yard.trailer.is_ancestor_of(log)
 	print("yard haul travelled ", snappedf(travelled, 0.1), " log ", snappedf(carried, 0.1), " parent ", parent_ok)
 	var ok := travelled >= 50.0 and carried >= 40.0 and parent_ok
+	if ok and not foliage.stand.is_empty():
+		var stem: Dictionary = foliage.stand[0]
+		var before_logs := foliage.felled_logs.size()
+		foliage.fell(stem)
+		var became := foliage.felled_logs.size() > before_logs and not bool(stem.get("alive", true))
+		print("yard stand ", became, " d ", snappedf(float(stem.get("diameter", 0.0)), 0.001), " of ", foliage.stand.size())
+		ok = ok and became
+	elif foliage.stand.is_empty():
+		print("yard stand none")
+		ok = false
 	print("yard-test ", "ok" if ok else "FAIL")
 	get_tree().quit(0 if ok else 1)
 
