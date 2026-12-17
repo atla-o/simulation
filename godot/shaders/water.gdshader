@@ -115,7 +115,7 @@ void fragment() {
 		color = mix(color, mirror, fres * 0.28);
 	}
 
-	float foam = (1.0 - smoothstep(0.05, 7.5, shore_m)) * (1.0 - smoothstep(0.02, 0.8, sheet));
+	float foam = (1.0 - smoothstep(0.05, 5.5, shore_m)) * (1.0 - smoothstep(0.02, 0.8, sheet));
 	float lip = smoothstep(0.0, 0.25, depth) * (1.0 - smoothstep(0.25, 1.6, depth));
 	float broken = step(0.42, hash21(floor(world_pos.xz * 0.35)));
 	color = mix(color, vec3(0.55, 0.62, 0.6), foam * 0.35 * broken);

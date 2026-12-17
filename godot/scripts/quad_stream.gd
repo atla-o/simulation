@@ -13,7 +13,7 @@ const _Mvt = preload("res://scripts/mvt.gd")
 const _Shader = preload("res://shaders/stream_ground.gdshader")
 
 const MIN_Z := 5
-const MAX_Z := 14
+const MAX_Z := 15
 const OSM_URL := "https://tiles.openfreemap.org/planet/latest/%d/%d/%d.pbf"
 
 var anchor_failed := false
@@ -523,7 +523,10 @@ func _select(focus: Vector3, cam: Vector3, fov: float, view_h: float) -> void:
 		var horiz := _horiz(tile, focus)
 		var cap := _cap(horiz)
 		var sse := _sse(tile, cam, pixels)
-		var split := tile.z < cap and tile.z < MAX_Z and sse > 6.0
+		# High-latitude ice is a flat photograph. Split sooner so the relief
+		# in the elevation tile is actually on the mesh.
+		var sse_limit := 3.2 if here.x > 66.0 else 6.0
+		var split := tile.z < cap and tile.z < MAX_Z and sse > sse_limit
 		if split:
 			_request_children(tile)
 			if _children_meshed(tile) and tile.blend >= 0.98:
@@ -561,9 +564,18 @@ func _animate(dt: float) -> void:
 			tile.blend = move_toward(tile.blend, 0.0, dt / 0.4)
 		tile.fade = move_toward(tile.fade, target, dt / 0.3)
 		if tile.mat:
-			tile.mat.set_shader_parameter("fade", clampf(tile.fade, 0.0, 1.0))
+			var shown := clampf(tile.fade, 0.0, 1.0)
+			if float(tile.mat.get_shader_parameter("dither")) < 0.5:
+				shown = 1.0
+			tile.mat.set_shader_parameter("fade", shown)
 		if tile.node:
-			tile.node.visible = tile.fade > 0.03
+			var show := tile.fade > 0.03
+			if tile.mat and float(tile.mat.get_shader_parameter("dither")) < 0.5:
+				if tile.mode == "split":
+					show = tile.blend < 0.35
+				elif tile.mode == "in":
+					show = tile.fade > 0.35
+			tile.node.visible = show
 
 
 func _request_children(tile: StreamTile) -> void:
@@ -660,25 +672,19 @@ func _mesh(tile: StreamTile) -> void:
 	st.generate_normals()
 	var mesh := st.commit()
 	var mat: ShaderMaterial = null
-	# The dither shader is for Forward+. The compatibility renderer (web, and
-	# this VM's screenshots) draws a plain albedo so the tile cannot vanish.
-	if RenderingServer.get_current_rendering_method() == "forward_plus":
-		mat = ShaderMaterial.new()
-		mat.shader = _Shader
-		mat.set_shader_parameter("fade", 1.0)
-		if tile.tex:
-			mat.set_shader_parameter("imagery", tile.tex)
-			mat.set_shader_parameter("has_photo", 1.0)
-		else:
-			mat.set_shader_parameter("has_photo", 0.0)
-		mesh.surface_set_material(0, mat)
+	# The web export uses this same shader. Dither stays on Forward+ only;
+	# compatibility shows the imagery in full so a tile cannot vanish.
+	var forward := RenderingServer.get_current_rendering_method() == "forward_plus"
+	mat = ShaderMaterial.new()
+	mat.shader = _Shader
+	mat.set_shader_parameter("fade", 1.0)
+	mat.set_shader_parameter("dither", 1.0 if forward else 0.0)
+	if tile.tex:
+		mat.set_shader_parameter("imagery", tile.tex)
+		mat.set_shader_parameter("has_photo", 1.0)
 	else:
-		var plain := StandardMaterial3D.new()
-		plain.albedo_color = Color(0.42, 0.4, 0.34)
-		plain.albedo_texture = tile.tex
-		plain.roughness = 0.92
-		plain.cull_mode = BaseMaterial3D.CULL_DISABLED
-		mesh.surface_set_material(0, plain)
+		mat.set_shader_parameter("has_photo", 0.0)
+	mesh.surface_set_material(0, mat)
 	var node := MeshInstance3D.new()
 	node.mesh = mesh
 	node.position = Vector3(tile.min_x, 0.0, tile.min_z)
@@ -772,10 +778,11 @@ func _sync_osm(focus: Vector3) -> void:
 	# Building footprints show up at zoom 14. Pull the tile under the camera
 	# once the ground is already in, so teleport is not waiting on them.
 	if zoom_here >= 11:
+		# A town, not only the camera tile and its four neighbours.
 		var bt: Vector2i = Tiles.tile_of(here.x, here.y, 14)
-		_ensure_osm(14, bt.x, bt.y)
-		for dir2 in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-			_ensure_osm(14, bt.x + dir2.x, bt.y + dir2.y)
+		for dy in range(-2, 3):
+			for dx in range(-2, 3):
+				_ensure_osm(14, bt.x + dx, bt.y + dy)
 	if zoom_here < 9:
 		return
 	for key in _osm.keys():
@@ -878,7 +885,7 @@ func _build_osm(key: String, zoom_here: int) -> void:
 		for ring in feat_w["rings"]:
 			if _water(host, ring, str(feat_w.get("class", "")), bounds):
 				waters += 1
-	var building_cap := 140 if z >= 14 else 48
+	var building_cap := 360 if z >= 14 else 48
 	for item in parsed["buildings"]:
 		if buildings >= building_cap:
 			break
@@ -1011,7 +1018,7 @@ func _block(host: Node3D, ring: PackedVector2Array, bounds: Dictionary, floors: 
 		max_z = maxf(max_z, p.y)
 	var w := max_x - min_x
 	var d := max_z - min_z
-	if w < 2.0 or d < 2.0 or w > 400.0 or d > 400.0:
+	if w < 2.0 or d < 2.0 or w > 1200.0 or d > 1200.0:
 		return false
 	var cx := (min_x + max_x) * 0.5
 	var cz := (min_z + max_z) * 0.5
@@ -1144,7 +1151,9 @@ func _measure(tile: StreamTile) -> void:
 
 
 func _posts(z: int) -> int:
-	# Zoom 12 and closer use a 65-post grid so ice and ridges read near the camera.
+	# Zoom 14 samples the terrarium tile densely. Zoom 12 stays on a 65-post grid.
+	if z >= 14:
+		return 129
 	return 65 if z >= 12 else 33
 
 
@@ -1219,6 +1228,8 @@ func _cap(horiz: float) -> int:
 		want = 13
 	if horiz < 1200.0:
 		want = 14
+	if horiz < 700.0:
+		want = 15
 	return clampi(mini(want, detail_cap), MIN_Z, MAX_Z)
 
 

@@ -48,14 +48,13 @@ void fragment() {
 	}
 	vec3 ink = tint;
 	if (dot(ink, vec3(1.0)) < 0.05) {
-		ink = vec3(0.12, 0.22, 0.1);
+		ink = vec3(1.0);
 	}
-	// Same idea as the near crown: dark bark low, the photo tint on the leaves,
-	// held down so the far stand is not lighter than the meshes.
-	float shade = clamp(dot(tex.rgb, vec3(0.2, 0.7, 0.1)) * 3.2, 0.28, 1.0);
-	float crown = smoothstep(0.05, 0.22, frame_uv.y);
-	vec3 bark = vec3(0.2, 0.13, 0.07);
-	ALBEDO = mix(bark, ink * shade, crown);
+	// Keep the baked whorl steps. The photo tint only leans the leaves,
+	// so the far crown stays the same shape and warmth as the near mesh.
+	float crown = smoothstep(0.08, 0.34, frame_uv.y);
+	vec3 leaves = tex.rgb * mix(vec3(1.0), ink, 0.42);
+	ALBEDO = mix(tex.rgb, leaves, crown);
 	ALPHA = tex.a;
 	ALPHA_SCISSOR_THRESHOLD = 0.35;
 }

@@ -538,16 +538,16 @@ func _ui() -> void:
 		b.size_flags_horizontal = Control.SIZE_SHRINK_END
 		b.pressed.connect(_activate.bind(entry[1]))
 		top.add_child(b)
-	var detail := _menu_button("Detail 14")
+	var detail := _menu_button("Detail 15")
 	detail.custom_minimum_size = Vector2(96, 30)
 	detail.size_flags_horizontal = Control.SIZE_SHRINK_END
 	detail.pressed.connect(func() -> void:
-		if terrain.detail_cap >= 14:
+		if terrain.detail_cap >= 15:
 			terrain.detail_cap = 11
 		elif terrain.detail_cap < 13:
 			terrain.detail_cap = 13
 		else:
-			terrain.detail_cap = 14
+			terrain.detail_cap = 15
 		detail.text = "Detail %d" % terrain.detail_cap
 	)
 	top.add_child(detail)

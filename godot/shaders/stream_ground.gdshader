@@ -4,6 +4,7 @@ render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 uniform sampler2D imagery : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform float fade = 1.0;
 uniform float has_photo = 1.0;
+uniform float dither = 1.0;
 
 varying vec3 world_normal;
 
@@ -39,7 +40,7 @@ void vertex() {
 void fragment() {
 	// Parent and child use complementary fades, so the 4x4 pattern partitions
 	// the pixels instead of blending two LODs into a blur.
-	if (fade < 0.999 && bayer4(FRAGCOORD.xy) >= fade) {
+	if (dither > 0.5 && fade < 0.999 && bayer4(FRAGCOORD.xy) >= fade) {
 		discard;
 	}
 	vec3 photo = texture(imagery, UV).rgb;
@@ -47,6 +48,14 @@ void fragment() {
 	float slope = clamp(1.0 - world_normal.y, 0.0, 1.0);
 	bare = mix(bare, vec3(0.42, 0.4, 0.36), slope);
 	vec3 color = mix(bare, photo, has_photo);
+	// Ice and snow carry almost no albedo contrast. Shade the real mesh
+	// normal so ridges still read without inventing height.
+	float luma = dot(color, vec3(0.299, 0.587, 0.114));
+	float sat = max(max(color.r, color.g), color.b) - min(min(color.r, color.g), color.b);
+	float ice = smoothstep(0.55, 0.84, luma) * (1.0 - smoothstep(0.02, 0.14, sat));
+	float relief = clamp(dot(world_normal, normalize(vec3(0.42, 0.78, 0.22))), 0.0, 1.0);
+	color = mix(color, color * mix(0.48, 1.12, relief), ice * 0.85);
+	color = mix(color, color * mix(0.72, 1.0, relief), slope * (1.0 - ice) * 0.35);
 	ALBEDO = color;
 	ROUGHNESS = mix(0.92, 0.78, has_photo);
 	SPECULAR = 0.04;

@@ -783,8 +783,30 @@ func try_saw(at: Vector3, reach: float) -> void:
 	# Planted stems first, so the scripted sapling test still takes its own tree.
 	if _saw_one(saplings, at, reach, 0.0762):
 		return
-	# Real stems in the near stand. The small saw stops at about 10 inches.
-	_saw_one(stand, at, reach, 0.26)
+	# The largest stem in reach, including the mature trunks.
+	_saw_largest(stand, at, reach, 0.62)
+
+
+func _saw_largest(rows: Array, at: Vector3, reach: float, limit: float) -> bool:
+	var best: Dictionary = {}
+	var best_d := -1.0
+	var found := false
+	for rec in rows:
+		if not bool(rec.get("alive", false)):
+			continue
+		var diameter := float(rec.get("diameter", 1.0))
+		if diameter > limit or diameter <= best_d:
+			continue
+		var flat := Vector2(at.x, at.z).distance_to(Vector2(float(rec["x"]), float(rec["z"])))
+		if flat > reach:
+			continue
+		best = rec
+		best_d = diameter
+		found = true
+	if not found:
+		return false
+	fell(best)
+	return true
 
 
 func _saw_one(rows: Array, at: Vector3, reach: float, limit: float) -> bool:
@@ -812,7 +834,7 @@ func _register_stand(node: MultiMeshInstance3D) -> void:
 			"x": xf.origin.x,
 			"y": xf.origin.y,
 			"z": xf.origin.z,
-			"diameter": clampf(0.1 * sy, 0.08, 0.3),
+			"diameter": clampf(0.18 * sy, 0.08, 0.55),
 			"alive": true,
 			"node": null,
 			"multi": multi,
